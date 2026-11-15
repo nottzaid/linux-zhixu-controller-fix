@@ -1,60 +1,19 @@
-# ZhiXu controller fix for Linux
+# ZhiXu controller fix
 
-For the ZhiXu controller that poses as a wired Xbox 360 pad (USB `045e:028e`,
-manufacturer `ZhiXu`), with its back switch on the Windows logo.
+Keeps USB `045e:028e`, manufacturer `ZhiXu`, connected and corrects its
+stick/D-pad swap through a virtual Xbox 360 pad. Set the back switch to Windows.
+Other USB identities are unsupported; D-pad Left can still fail in hardware.
 
-## What's wrong with it
-
-- **It keeps disconnecting.** It drops off USB ~350 ms after the host stops
-  polling it, and `xpad` polls only while something has it open. With no game
-  running it reconnects in a loop, and a game that starts mid-loop gets a pad
-  that comes and goes.
-- **The stick and D-pad are swapped.** The left stick arrives as the D-pad, and
-  the D-pad as the left stick at full tilt.
-
-## The fix
-
-A udev rule starts `zhixu-pad@.service` the moment the pad appears. The service
-runs `zhixu-pad-proxy`, which:
-
-- holds the pad open, so it stays connected;
-- swaps the stick and D-pad back;
-- forwards rumble;
-- serves the result as an ordinary Xbox 360 pad, with the real one's name and
-  IDs.
-
-udev hides the real pad from your user, so games see only the proxy's copy.
-No kernel patch, nothing to rebuild.
-
-## Install
-
-Needs `python-evdev`.
+With `python-evdev` installed:
 
 ```sh
-git clone https://github.com/nottzaid/linux-zhixu-controller-fix.git
-cd linux-zhixu-controller-fix
-sudo ./install.sh                # --uninstall removes it
+sudo ./install.sh
+systemctl status 'zhixu-pad@*'
 ```
 
-`systemctl status 'zhixu-pad@*'` should show it running, and games should list
-one "Xbox 360 Controller".
+Remove with `sudo ./install.sh --uninstall`.
 
-## Limits
-
-- The pad has a D-pad mode, where the left stick sends only eight directions
-  at full tilt and the D-pad moves the stick. On the Fantech EOS Pro, pressing
-  Capture twice switches between that mode and the normal analog one
-  ([Fantech's FAQ](https://fantechworld.com/products/eos-pro-wgp15)). The
-  proxy undoes the swap in D-pad mode and stops swapping as soon as the stick
-  reports a partial tilt.
-- D-pad Left is unreliable: in some captures the pad never sent it.
-- Other switch positions give other USB identities, which this doesn't handle.
-
-## Coming from the old xpad patch
-
-Earlier versions patched `xpad-dkms-git`. `install.sh` refuses to run while
-that driver is installed, because the proxy would swap the stick back. Remove
-the old pieces first:
+If upgrading from the old patched xpad, remove it first:
 
 ```sh
 sudo pacman -Rns xpad-dkms-git
@@ -64,16 +23,25 @@ sudo rm -f /etc/systemd/system/zhixu-controller-ensure-xpad-mode.service \
   /etc/udev/rules.d/99-zhixu-controller-xpad-mode.rules
 ```
 
-Then drop `usbcore.quirks=057e:2009:ik` from the kernel command line and reboot.
+Remove `usbcore.quirks=057e:2009:ik` from the kernel command line and reboot
+before installing.
 
-## Mouse mode
+## Optional mouse mode
 
-Optional: the pad drives the desktop through AntiMicroX and steps aside while a
-game runs. See [docs/mouse-mode.md](docs/mouse-mode.md).
-
-## Tests
+Needs AntiMicroX. The guard pauses it during Steam games; wrap other games
+with `game-with-controller COMMAND [ARG ...]`.
 
 ```sh
-tests/static.sh    # syntax, udev rule, unit
-tests/proxy.py     # the proxy end to end with a fake pad, read through SDL3
+install -Dm644 antimicrox/desktop.gamecontroller.amgp ~/.config/antimicrox/desktop.gamecontroller.amgp
+install -Dm755 scripts/controller-mouse-game-guard ~/.local/bin/controller-mouse-game-guard
+install -Dm755 scripts/controller-mouse-toggle.sh ~/.local/bin/controller-mouse-toggle
+install -Dm755 scripts/game-with-controller.sh ~/.local/bin/game-with-controller
+install -Dm644 -t ~/.config/systemd/user systemd/controller-mouse.service systemd/controller-mouse-game-guard.service
+systemctl --user daemon-reload
+systemctl --user enable --now controller-mouse.service controller-mouse-game-guard.service
 ```
+
+`controller-mouse-toggle` toggles it. For Lutris, set **Command prefix** to
+`/home/YOUR_USER/.local/bin/game-with-controller`.
+If `antimicrox --list` reports a different GUID, update the profile and
+`controller-mouse.service`.
